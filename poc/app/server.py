@@ -274,9 +274,32 @@ MANIFEST = {
 }
 
 
+# 公開インターネット(Cloud Run)に置くときの簡易パスワード保護。
+# MOVE_BASIC_USER/PASS が未設定(=家のLAN運用)なら認証なしで従来通り。
+BASIC_USER = os.environ.get("MOVE_BASIC_USER")
+BASIC_PASS = os.environ.get("MOVE_BASIC_PASS", "")
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
+
+    def check_auth(self) -> bool:
+        if not BASIC_USER:
+            return True
+        import base64
+        expected = "Basic " + base64.b64encode(
+            f"{BASIC_USER}:{BASIC_PASS}".encode()).decode()
+        if self.headers.get("Authorization") == expected:
+            return True
+        body = "認証が必要です".encode()
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="MOVE"')
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
 
     def send_bytes(self, data, ctype, code=200):
         self.send_response(code)
@@ -290,6 +313,8 @@ class Handler(BaseHTTPRequestHandler):
                         "application/json; charset=utf-8", code)
 
     def do_GET(self):
+        if not self.check_auth():
+            return
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
         try:
@@ -316,10 +341,10 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/qr.svg":
                 import segno
                 buf = __import__("io").BytesIO()
-                segno.make(MOBILE_URL).save(buf, kind="svg", scale=6, border=2)
+                segno.make(self.mobile_url()).save(buf, kind="svg", scale=6, border=2)
                 self.send_bytes(buf.getvalue(), "image/svg+xml")
             elif parsed.path == "/mobileurl":
-                self.send_json({"url": MOBILE_URL})
+                self.send_json({"url": self.mobile_url()})
             elif parsed.path == "/manifest.json":
                 self.send_json(MANIFEST)
             elif parsed.path in ("/icon-192.png", "/icon-512.png"):
@@ -329,22 +354,39 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             self.send_json({"error": str(e)}, 500)
 
+    def mobile_url(self) -> str:
+        # クラウドでは自分のURLがそのままスマホ用URL(Hostヘッダから組み立て)
+        if MOBILE_URL:
+            return MOBILE_URL
+        return "https://" + self.headers.get("Host", "")
+
+
+MOBILE_URL = ""
 
 if __name__ == "__main__":
-    ip = lan_ip()
-    MOBILE_URL = f"https://{ip}:{HTTPS_PORT}"
-    ensure_icons()
-    cert_p, key_p = ensure_cert(ip)
+    if os.environ.get("K_SERVICE"):
+        # ---- Cloud Run: 正式HTTPSはGoogle側が終端するのでhttpのみ ----
+        MOBILE_URL = os.environ.get("MOVE_PUBLIC_URL", "")
+        ensure_icons()
+        port = int(os.environ.get("PORT", HTTP_PORT))
+        print(f"cloud mode: port {port}")
+        ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    else:
+        # ---- PCローカル(LAN)運用: http 8080 + 自己署名https 8443 ----
+        ip = lan_ip()
+        MOBILE_URL = f"https://{ip}:{HTTPS_PORT}"
+        ensure_icons()
+        cert_p, key_p = ensure_cert(ip)
 
-    http_srv = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), Handler)
-    https_srv = ThreadingHTTPServer(("0.0.0.0", HTTPS_PORT), Handler)
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(cert_p, key_p)
-    https_srv.socket = ctx.wrap_socket(https_srv.socket, server_side=True)
+        http_srv = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), Handler)
+        https_srv = ThreadingHTTPServer(("0.0.0.0", HTTPS_PORT), Handler)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert_p, key_p)
+        https_srv.socket = ctx.wrap_socket(https_srv.socket, server_side=True)
 
-    print(f"PC:     http://localhost:{HTTP_PORT}")
-    print(f"mobile: {MOBILE_URL}  (同じWi-Fi内から。初回は証明書の警告を承認)")
-    if os.name == "nt":  # PCローカル運用時のみブラウザを自動で開く
-        os.startfile(f"http://localhost:{HTTP_PORT}")
-    threading.Thread(target=https_srv.serve_forever, daemon=True).start()
-    http_srv.serve_forever()
+        print(f"PC:     http://localhost:{HTTP_PORT}")
+        print(f"mobile: {MOBILE_URL}  (同じWi-Fi内から。初回は証明書の警告を承認)")
+        if os.name == "nt":  # PCローカル運用時のみブラウザを自動で開く
+            os.startfile(f"http://localhost:{HTTP_PORT}")
+        threading.Thread(target=https_srv.serve_forever, daemon=True).start()
+        http_srv.serve_forever()

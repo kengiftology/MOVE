@@ -1,8 +1,11 @@
 # 大容量データ・生成物はコミットしない
-poc/data/
+poc/data/*
+# 例外: 信号座標(2.5MB)はクラウドビルドに必要なのでコミットする
+!poc/data/signals.csv
 poc/graph-cache/
 poc/*.jar
 poc/results/results.json
+graph-cache.zip
 
 # 生成物・秘密鍵(自己署名証明書)
 poc/app/cert.pem

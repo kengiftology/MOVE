@@ -35,7 +35,19 @@ python preprocess_signals.py data/kanto-latest.osm.pbf data/kanto-signals.osm.pb
 
 # 4. 比較実行
 python compare.py
+
+# 5. MOVE PoCアプリ(住所検索つき比較画面)を起動 → http://localhost:8080 が自動で開く
+cd app; python -X utf8 server.py
 ```
+
+## MOVE PoCアプリ(app/)
+
+GraphHopper付属UIは住所検索が使えない(ジオコーダ未搭載)ため、専用画面を用意した。
+
+- **住所・施設名で検索**(国土地理院APIを中継。番地・号レベルまで解決)/ 地図クリック / 座標直入力
+- **3案比較カード**: 標準(グレー)/ 時短(赤)/ 裏道(青)を実効時間・信号数・右折数・有料距離で比較
+- スイッチ: 有料道路回避(既定ON)/ 渋滞時間帯モード / 信号機表示
+- 実効時間 = 走行時間+信号・右折待ち(平常15s/25s、渋滞45s/30s。仮定値・要実測較正)
 
 ## ペナルティ値の根拠(暫定・要実測チューニング)
 

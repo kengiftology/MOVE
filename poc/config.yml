@@ -1,6 +1,7 @@
 graphhopper:
-  datareader.file: data/kanto-signals.osm.pbf
-  graph.location: graph-cache
+  # 絶対パス(起動時の作業ディレクトリに依存しないように)
+  datareader.file: C:/Users/kengk/MOVE/poc/data/kanto-signals.osm.pbf
+  graph.location: C:/Users/kengk/MOVE/poc/graph-cache
 
   # orientation: turn_penalty(change_angle)に必要 / crossing: 信号ペナルティに必要 / toll: 有料回避に必要
   graph.encoded_values: car_access, car_average_speed, road_class, road_environment, road_access, max_speed, max_width, orientation, crossing, roundabout, toll
@@ -22,7 +23,7 @@ graphhopper:
         u_turn_costs: 60
         allow_turn_penalty_in_request: true
 
-  custom_models.directory: custom_models
+  custom_models.directory: C:/Users/kengk/MOVE/poc/custom_models
 
   # PoCはCH/LMなしの純粋探索(プロファイル調整を高速に反復するため)
   routing.max_visited_nodes: 20000000

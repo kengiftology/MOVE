@@ -9,6 +9,7 @@ usage: python route_test.py <from_lat,from_lon> <to_lat,to_lon> [名称] [--toll
 """
 import json
 import math
+import os
 import pathlib
 import sys
 
@@ -79,6 +80,7 @@ def main() -> None:
         encoding="utf-8",
     )
     print(f"map: {out}")
+    os.startfile(out)  # 地図を毎回ブラウザで自動オープン
 
 
 if __name__ == "__main__":

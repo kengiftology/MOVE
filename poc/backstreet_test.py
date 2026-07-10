@@ -10,6 +10,7 @@ usage: python backstreet_test.py <from_lat,from_lon> <to_lat,to_lon> [名称] [�
 """
 import json
 import math
+import os
 import pathlib
 import sys
 from collections import defaultdict
@@ -96,6 +97,7 @@ def main() -> None:
     out.write_text(MAP3_TEMPLATE.replace("__DATA__", json.dumps(data, ensure_ascii=False)),
                    encoding="utf-8")
     print(f"\nmap: {out}")
+    os.startfile(out)  # 地図を毎回ブラウザで自動オープン
 
 
 MAP3_TEMPLATE = """<!DOCTYPE html>

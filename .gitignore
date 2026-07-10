@@ -3,3 +3,8 @@ poc/data/
 poc/graph-cache/
 poc/*.jar
 poc/results/results.json
+
+# 生成物・秘密鍵(自己署名証明書)
+poc/app/cert.pem
+poc/app/key.pem
+poc/app/icon-*.png

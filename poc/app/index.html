@@ -1,68 +1,105 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MOVE PoC — 時短ルート比較</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>MOVE — 時短ルート比較</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#1a73e8">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="icon" href="/icon-192.png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
 :root{font-family:"Hiragino Sans","Yu Gothic UI",sans-serif}
-html,body{height:100%;margin:0}
+html,body{height:100%;margin:0;overscroll-behavior:none}
 #wrap{display:flex;flex-direction:column;height:100%}
-#topbar{padding:10px 14px;border-bottom:1px solid #ddd;background:#fff;z-index:1200}
-h1{font-size:16px;margin:0 0 8px}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
-.field{position:relative;flex:1;min-width:220px}
-.field input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #bbb;border-radius:6px;font-size:14px}
+#topbar{padding:8px 10px 6px;border-bottom:1px solid #ddd;background:#fff;z-index:1200}
+.brand{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.brand b{font-size:15px}
+.row{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.field{position:relative;flex:1;min-width:0}
+.field input{width:100%;box-sizing:border-box;padding:10px;border:1px solid #bbb;border-radius:8px;font-size:16px}
 .field input.set{border-color:#1a9e6e;background:#f2fbf7}
-.sugg{position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #ccc;border-radius:0 0 6px 6px;z-index:1500;max-height:220px;overflow:auto;display:none}
-.sugg div{padding:7px 10px;font-size:13px;cursor:pointer}
-.sugg div:hover{background:#eef4ff}
-button{padding:8px 12px;border:1px solid #bbb;border-radius:6px;background:#f7f7f7;font-size:13px;cursor:pointer}
-button.primary{background:#1a73e8;border-color:#1a73e8;color:#fff;font-weight:600}
+.sugg{position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #ccc;border-radius:0 0 8px 8px;z-index:1500;max-height:210px;overflow:auto;display:none}
+.sugg div{padding:10px;font-size:14px;cursor:pointer;border-top:1px solid #eee}
+.sugg div:active,.sugg div:hover{background:#eef4ff}
+button{padding:9px 10px;border:1px solid #bbb;border-radius:8px;background:#f7f7f7;font-size:14px;cursor:pointer;flex:none;touch-action:manipulation}
+button.primary{background:#1a73e8;border-color:#1a73e8;color:#fff;font-weight:600;flex:1}
 button.pick.on{background:#fde68a}
-label.opt{font-size:13px;user-select:none;cursor:pointer}
-#status{font-size:13px;color:#666;min-height:1em}
-#main{flex:1;display:flex;min-height:0}
+#chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+.chip{flex:none;font-size:13px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:16px;background:#f8fafc;cursor:pointer;white-space:nowrap}
+.chip .x{margin-left:6px;color:#999}
+label.opt{font-size:13px;user-select:none;cursor:pointer;white-space:nowrap}
+#status{font-size:13px;color:#c5221f;min-height:1.1em;margin-top:2px}
+#main{flex:1;position:relative;min-height:0;display:flex}
 #map{flex:1}
-#cards{width:270px;flex:none;overflow-y:auto;border-left:1px solid #ddd;background:#fafafa;padding:10px}
-.card{background:#fff;border:1px solid #ddd;border-left:6px solid #888;border-radius:8px;padding:10px 12px;margin-bottom:10px}
-.card h2{font-size:14px;margin:0 0 4px;display:flex;justify-content:space-between;align-items:center}
+#cards{width:280px;flex:none;overflow-y:auto;border-left:1px solid #ddd;background:#fafafa;padding:10px}
+.card{background:#fff;border:1px solid #ddd;border-left:6px solid #888;border-radius:10px;padding:10px 12px;margin-bottom:10px}
+.card h2{font-size:14px;margin:0 0 2px;display:flex;justify-content:space-between;align-items:center;gap:6px}
 .card .eff{font-size:22px;font-weight:700}
-.card .sub{font-size:12px;color:#555;line-height:1.7}
+.card .sub{font-size:12px;color:#555;line-height:1.65;margin:4px 0}
+.card .navi{width:100%;background:#1a9e6e;border-color:#1a9e6e;color:#fff;font-weight:600}
 .badge{font-size:11px;padding:2px 8px;border-radius:10px;background:#fce8e6;color:#c5221f;font-weight:600}
-.legendsig{font-size:12px;color:#555}
-@media (max-width:700px){#main{flex-direction:column}#cards{width:auto;border-left:0;border-top:1px solid #ddd}}
+.hint{font-size:12px;color:#666}
+#overlay{position:absolute;inset:0;background:rgba(255,255,255,.65);display:none;align-items:center;justify-content:center;z-index:1600;font-size:15px;font-weight:600;color:#1a73e8}
+#qrmodal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:2000}
+#qrbox{background:#fff;border-radius:12px;padding:18px;max-width:340px;text-align:center}
+#qrbox img{width:220px;height:220px}
+#qrbox p{font-size:12px;color:#555;text-align:left;line-height:1.7}
+@media (max-width:700px){
+  #main{flex-direction:column}
+  #map{min-height:0}
+  #cards{width:auto;border-left:0;border-top:1px solid #ddd;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;padding:8px;flex:none;max-height:190px;scroll-snap-type:x mandatory}
+  .card{flex:0 0 78%;scroll-snap-align:start;margin-bottom:0}
+  #cards .hint{display:none}
+}
 </style></head><body>
 <div id="wrap">
 <div id="topbar">
-  <h1>🚚 MOVE PoC — 時短ルート比較(関東)</h1>
+  <div class="brand"><b>🚚 MOVE — 時短ルート比較(関東)</b>
+    <button id="qrbtn" title="スマホで使う">📱 スマホで使う</button></div>
   <div class="row">
     <div class="field">
-      <input id="from" placeholder="出発地: 住所・施設名(例: 藤沢市遠藤5322)" autocomplete="off">
+      <input id="from" placeholder="出発地(住所・施設名 or 現在地📍)" autocomplete="off">
       <div class="sugg" id="from_s"></div>
     </div>
-    <button class="pick" id="from_pick" title="地図をクリックして出発地を指定">🗺 地図で指定</button>
+    <button id="loc" title="現在地を出発地にする">📍</button>
+    <button class="pick" id="from_pick" title="地図タップで指定">🗺</button>
+    <button id="from_fav" title="この地点をお気に入り保存">☆</button>
   </div>
   <div class="row">
     <div class="field">
-      <input id="to" placeholder="目的地: 住所・施設名(例: 世田谷区松原6-31-18)" autocomplete="off">
+      <input id="to" placeholder="目的地(住所・施設名)" autocomplete="off">
       <div class="sugg" id="to_s"></div>
     </div>
-    <button class="pick" id="to_pick" title="地図をクリックして目的地を指定">🗺 地図で指定</button>
+    <button id="swap" title="出発地と目的地を入れ替え">⇅</button>
+    <button class="pick" id="to_pick" title="地図タップで指定">🗺</button>
+    <button id="to_fav" title="この地点をお気に入り保存">☆</button>
   </div>
-  <div class="row">
-    <label class="opt"><input type="checkbox" id="toll" checked> 有料道路を避ける</label>
-    <label class="opt"><input type="checkbox" id="rush"> 渋滞時間帯(朝ラッシュ想定)</label>
-    <label class="opt"><input type="checkbox" id="sig" checked> 信号機を表示</label>
+  <div id="chips"></div>
+  <div class="row" style="margin-bottom:0">
+    <label class="opt"><input type="checkbox" id="toll" checked> 有料回避</label>
+    <label class="opt"><input type="checkbox" id="rush"> 渋滞時間帯</label>
+    <label class="opt"><input type="checkbox" id="sig" checked> 信号🚦</label>
     <button class="primary" id="go">ルート比較</button>
-    <span id="status"></span>
   </div>
+  <div id="status"></div>
 </div>
 <div id="main">
   <div id="map"></div>
-  <div id="cards"><p class="sub" style="font-size:13px;color:#666">出発地と目的地を入れて「ルート比較」を押すと、標準・時短・裏道の3案が出ます。<br><br>実効時間 = 走行時間 + 信号・右折の待ち時間(平常: 信号15秒/右折25秒、渋滞: 信号45秒/右折30秒)。</p></div>
+  <div id="cards"><p class="hint">出発地と目的地を入れて「ルート比較」。<br>3案(標準/時短/裏道)を実効時間で比較し、選んだ案は「ナビ開始」でGoogleマップに引き継げます。</p></div>
+  <div id="overlay">ルート計算中…</div>
 </div>
 </div>
+<div id="qrmodal"><div id="qrbox">
+  <h3 style="margin:0 0 8px;font-size:15px">スマホで使う</h3>
+  <img src="/qr.svg" alt="QR">
+  <p id="qrurl" style="text-align:center;font-family:monospace"></p>
+  <p>1. スマホをこのPCと<b>同じWi-Fi</b>につないでQRを読み取る<br>
+  2. 初回は「接続はプライベートではありません」と警告が出ます →「詳細設定」→「アクセスする」で進む(自宅内通信のみに使う自己署名証明書のためです)<br>
+  3. ブラウザメニューから「<b>ホーム画面に追加</b>」するとアプリのように使えます<br>
+  ※つながらない場合はPC側のWindowsファイアウォールでPython(ポート8443)の許可が必要です</p>
+  <button onclick="document.getElementById('qrmodal').style.display='none'">閉じる</button>
+</div></div>
 <script>
 const map = L.map('map', {preferCanvas: true}).setView([35.55, 139.55], 10);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -70,35 +107,83 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
 
 const state = {from: null, to: null, picking: null};
 let routeLayers = [], sigLayer = null, markers = {};
+const $ = id => document.getElementById(id);
+const store = {
+  get k(){ return JSON.parse(localStorage.getItem('move_favs') || '[]'); },
+  favs(){ return JSON.parse(localStorage.getItem('move_favs') || '[]'); },
+  recents(){ return JSON.parse(localStorage.getItem('move_recents') || '[]'); },
+  saveFav(f){ const a = this.favs().filter(x => x.name !== f.name); a.unshift(f);
+    localStorage.setItem('move_favs', JSON.stringify(a.slice(0, 10))); renderChips(); },
+  delFav(name){ localStorage.setItem('move_favs',
+    JSON.stringify(this.favs().filter(x => x.name !== name))); renderChips(); },
+  addRecent(r){ const a = this.recents().filter(x => x.name !== r.name); a.unshift(r);
+    localStorage.setItem('move_recents', JSON.stringify(a.slice(0, 6))); renderChips(); },
+};
 
 function debounce(fn, ms){let t; return (...a)=>{clearTimeout(t); t=setTimeout(()=>fn(...a), ms)}}
+function setStatus(t){ $('status').textContent = t; }
 
 function setPoint(which, lat, lon, label){
-  state[which] = {lat, lon};
-  const inp = document.getElementById(which);
-  inp.value = label || `${lat.toFixed(5)},${lon.toFixed(5)}`;
+  state[which] = {lat, lon, label: label || `${lat.toFixed(5)},${lon.toFixed(5)}`};
+  const inp = $(which);
+  inp.value = state[which].label;
   inp.classList.add('set');
   if (markers[which]) map.removeLayer(markers[which]);
   markers[which] = L.marker([lat, lon]).addTo(map)
-    .bindTooltip(which === 'from' ? '出発地' : '目的地', {permanent: true, direction: 'top'});
+    .bindTooltip(which === 'from' ? '出発' : '目的', {permanent: true, direction: 'top'});
+}
+
+function renderChips(){
+  const box = $('chips');
+  box.innerHTML = '';
+  store.favs().forEach(f => {
+    const c = document.createElement('span');
+    c.className = 'chip';
+    c.innerHTML = `📌${f.name}<span class="x">×</span>`;
+    c.onclick = e => {
+      if (e.target.className === 'x') {
+        if (confirm(`「${f.name}」を削除しますか?`)) store.delFav(f.name);
+        return;
+      }
+      applyChip(f);
+    };
+    box.appendChild(c);
+  });
+  store.recents().forEach(r => {
+    const c = document.createElement('span');
+    c.className = 'chip';
+    c.textContent = '🕘' + r.name;
+    c.onclick = () => applyChip(r);
+    box.appendChild(c);
+  });
+}
+function applyChip(p){
+  const which = state.from ? 'to' : 'from';
+  setPoint(which, p.lat, p.lon, p.name);
 }
 
 function wireSearch(which){
-  const inp = document.getElementById(which);
-  const box = document.getElementById(which + '_s');
+  const inp = $(which);
+  const box = $(which + '_s');
   inp.addEventListener('input', debounce(async () => {
     state[which] = null; inp.classList.remove('set');
     const q = inp.value.trim();
     const m = q.match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
     if (m) { setPoint(which, +m[1], +m[2]); box.style.display='none'; return; }
     if (q.length < 2) { box.style.display = 'none'; return; }
-    const hits = await fetch('/geocode?q=' + encodeURIComponent(q)).then(r => r.json());
+    let hits = [];
+    try { hits = await fetch('/geocode?q=' + encodeURIComponent(q)).then(r => r.json()); }
+    catch(e) {}
     box.innerHTML = '';
-    if (!hits.length) { box.innerHTML = '<div style="color:#999">見つかりません</div>'; }
+    if (!hits.length) { box.innerHTML = '<div style="color:#999">見つかりません(地図タップ🗺でも指定できます)</div>'; }
     hits.forEach(h => {
       const d = document.createElement('div');
       d.textContent = h.title;
-      d.onclick = () => { setPoint(which, h.lat, h.lon, h.title); box.style.display = 'none'; };
+      d.onclick = () => {
+        setPoint(which, h.lat, h.lon, h.title);
+        store.addRecent({name: h.title, lat: h.lat, lon: h.lon});
+        box.style.display = 'none';
+      };
       box.appendChild(d);
     });
     box.style.display = 'block';
@@ -106,15 +191,40 @@ function wireSearch(which){
   document.addEventListener('click', e => {
     if (!box.contains(e.target) && e.target !== inp) box.style.display = 'none';
   });
-  document.getElementById(which + '_pick').onclick = (e) => {
+  $(which + '_pick').onclick = (e) => {
     state.picking = state.picking === which ? null : which;
     document.querySelectorAll('.pick').forEach(b => b.classList.remove('on'));
     if (state.picking) { e.target.classList.add('on');
-      setStatus('地図をクリックして' + (which==='from'?'出発地':'目的地') + 'を指定してください'); }
+      setStatus('地図をタップして' + (which==='from'?'出発地':'目的地') + 'を指定'); }
     else setStatus('');
+  };
+  $(which + '_fav').onclick = () => {
+    if (!state[which]) { setStatus('先に地点を指定してください'); return; }
+    const name = prompt('お気に入りの名前(例: 自宅、〇〇現場)',
+      state[which].label.slice(0, 12));
+    if (name) store.saveFav({name, lat: state[which].lat, lon: state[which].lon});
   };
 }
 wireSearch('from'); wireSearch('to');
+
+$('loc').onclick = () => {
+  if (!('geolocation' in navigator)) { setStatus('この端末では位置情報が使えません'); return; }
+  setStatus('現在地を取得中…');
+  navigator.geolocation.getCurrentPosition(
+    pos => { setPoint('from', pos.coords.latitude, pos.coords.longitude, '現在地'); setStatus(''); },
+    err => setStatus(window.isSecureContext
+      ? '現在地を取得できません(位置情報の許可を確認してください)'
+      : '現在地はhttps接続(QRコードのURL)でのみ使えます'),
+    {enableHighAccuracy: true, timeout: 10000});
+};
+
+$('swap').onclick = () => {
+  const f = state.from, t = state.to;
+  ['from', 'to'].forEach(w => { if (markers[w]) { map.removeLayer(markers[w]); markers[w] = null; }
+    state[w] = null; $(w).value = ''; $(w).classList.remove('set'); });
+  if (t) setPoint('from', t.lat, t.lon, t.label);
+  if (f) setPoint('to', f.lat, f.lon, f.label);
+};
 
 map.on('click', e => {
   if (!state.picking) return;
@@ -123,37 +233,50 @@ map.on('click', e => {
   state.picking = null; setStatus('');
 });
 
-function setStatus(t){ document.getElementById('status').textContent = t; }
+$('qrbtn').onclick = async () => {
+  $('qrmodal').style.display = 'flex';
+  try { const u = await fetch('/mobileurl').then(r => r.json());
+    $('qrurl').textContent = u.url; } catch(e) {}
+};
 
-document.getElementById('go').onclick = async () => {
-  if (!state.from || !state.to) { setStatus('出発地と目的地の両方を指定してください(候補をクリックして確定)'); return; }
-  setStatus('計算中…(数秒かかります)');
-  document.getElementById('go').disabled = true;
+$('go').onclick = async () => {
+  if (!state.from || !state.to) { setStatus('出発地と目的地の両方を指定してください(候補をタップして確定)'); return; }
+  setStatus(''); $('overlay').style.display = 'flex'; $('go').disabled = true;
   try {
     const q = new URLSearchParams({
       alat: state.from.lat, alon: state.from.lon,
       blat: state.to.lat, blon: state.to.lon,
-      rush: document.getElementById('rush').checked ? 1 : 0,
-      toll: document.getElementById('toll').checked ? 1 : 0,
+      rush: $('rush').checked ? 1 : 0,
+      toll: $('toll').checked ? 1 : 0,
     });
     const res = await fetch('/compare?' + q).then(r => r.json());
     if (res.error) { setStatus('エラー: ' + res.error); return; }
     render(res);
-    setStatus('');
   } catch (e) { setStatus('エラー: ' + e); }
-  finally { document.getElementById('go').disabled = false; }
+  finally { $('overlay').style.display = 'none'; $('go').disabled = false; }
 };
+
+function naviUrl(r){
+  const wp = r.waypoints.map(w => w.join(',')).join('|');
+  return 'https://www.google.com/maps/dir/?api=1'
+    + '&origin=' + state.from.lat + ',' + state.from.lon
+    + '&destination=' + state.to.lat + ',' + state.to.lon
+    + (wp ? '&waypoints=' + encodeURIComponent(wp) : '')
+    + '&travelmode=driving';
+}
+
+function weightOf(name){ return name === '標準' ? 7 : name === '時短' ? 5 : 3.5; }
 
 function render(res){
   routeLayers.forEach(l => map.removeLayer(l)); routeLayers = [];
   if (sigLayer) { map.removeLayer(sigLayer); sigLayer = null; }
   let bounds = null;
-  const cards = document.getElementById('cards');
+  const cards = $('cards');
   cards.innerHTML = '';
   const best = Math.min(...res.routes.map(r => r.eff_min));
   res.routes.forEach(r => {
     const line = L.polyline(r.coords.map(c => [c[1], c[0]]),
-      {color: r.color, weight: r.name === '標準' ? 7 : r.name === '時短' ? 5 : 3.5, opacity: .85}).addTo(map);
+      {color: r.color, weight: weightOf(r.name), opacity: .85}).addTo(map);
     routeLayers.push(line);
     bounds = bounds ? bounds.extend(line.getBounds()) : line.getBounds();
     const card = document.createElement('div');
@@ -162,27 +285,39 @@ function render(res){
     card.innerHTML =
       `<h2>${r.name}${r.eff_min === best ? ' <span class="badge">最速</span>' : ''}</h2>` +
       `<div class="eff">${r.eff_min}<span style="font-size:13px;font-weight:400"> 分(実効)</span></div>` +
-      `<div class="sub">走行 ${r.time_min}分 + 待ち ${r.wait_min}分<br>` +
-      `🚦 信号 ${r.signals}回 / ↱ 右折 ${r.rights}回<br>` +
-      `${r.distance_km} km / 有料 ${r.toll_km} km / 大通り ${r.big_km} km</div>`;
-    card.onmouseenter = () => line.setStyle({weight: 9});
-    card.onmouseleave = () => line.setStyle({weight: r.name === '標準' ? 7 : r.name === '時短' ? 5 : 3.5});
+      `<div class="sub">走行 ${r.time_min}分+待ち ${r.wait_min}分 / ${r.distance_km}km<br>` +
+      `🚦${r.signals}回 ↱右折${r.rights}回 / 有料 ${r.toll_km}km</div>`;
+    const navi = document.createElement('button');
+    navi.className = 'navi';
+    navi.textContent = 'ナビ開始(Googleマップへ)';
+    navi.onclick = () => window.open(naviUrl(r), '_blank');
+    card.appendChild(navi);
+    const emph = () => { routeLayers.forEach(l => l.setStyle({opacity: .35}));
+      line.setStyle({opacity: 1, weight: 9}); line.bringToFront(); };
+    const calm = () => routeLayers.forEach((l, i) =>
+      l.setStyle({opacity: .85, weight: weightOf(res.routes[i].name)}));
+    card.onmouseenter = emph; card.onmouseleave = calm;
+    card.addEventListener('touchstart', emph, {passive: true});
     cards.appendChild(card);
   });
   sigLayer = L.layerGroup(res.signals.map(s =>
     L.circleMarker([s[0], s[1]], {radius: 3, color: '#c47f00', weight: 1,
       fillColor: '#ffb300', fillOpacity: .9})));
-  if (document.getElementById('sig').checked) sigLayer.addTo(map);
-  const note = document.createElement('p');
-  note.className = 'legendsig';
-  note.textContent = '● 信号機 / カードにマウスを乗せるとルートが強調されます。実効時間の待ち秒数は仮定値で、実測較正が今後の課題です。';
-  cards.appendChild(note);
+  if ($('sig').checked) sigLayer.addTo(map);
   map.fitBounds(bounds, {padding: [30, 30]});
 }
 
-document.getElementById('sig').onchange = e => {
+$('sig').onchange = e => {
   if (!sigLayer) return;
   e.target.checked ? sigLayer.addTo(map) : map.removeLayer(sigLayer);
 };
+
+const h = new Date().getHours();
+if ((h >= 7 && h < 10) || (h >= 16 && h < 19)) {
+  $('rush').checked = true;
+  setStatus('渋滞時間帯のため「渋滞時間帯」モードを自動でONにしました');
+  setTimeout(() => { if ($('status').textContent.startsWith('渋滞時間帯のため')) setStatus(''); }, 6000);
+}
+renderChips();
 </script>
 </body></html>

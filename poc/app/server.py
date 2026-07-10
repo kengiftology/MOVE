@@ -1,16 +1,27 @@
-"""MOVE PoCアプリのローカルサーバー。
+"""MOVE PoCアプリのローカルサーバー(スマホ対応版)。
 
-- /            : 画面(index.html)
-- /geocode?q=  : 住所・施設名検索(国土地理院APIを中継。CORS回避のためサーバー側で呼ぶ)
-- /compare     : 標準/時短/裏道の3ルート比較(GraphHopperを呼び、信号数・実効時間を計算)
+- http://localhost:8080      : PC用(自動で開く)
+- https://<LAN IP>:8443      : スマホ用(自己署名証明書。初回のみ警告を承認)
+  ※httpsなのは、スマホのブラウザが位置情報(現在地ボタン)をhttpsでしか許可しないため
 
-usage: python server.py  →  http://localhost:8080 が自動で開く
+エンドポイント:
+- /            : 画面
+- /geocode?q=  : 住所・施設名検索(国土地理院APIを中継)
+- /compare     : 標準/時短/裏道の3ルート比較
+- /qr.svg      : スマホ用URLのQRコード
+- /manifest.json, /icon-*.png : ホーム画面追加(PWA)用
+
+usage: python server.py
 前提: GraphHopperサーバーが localhost:8989 で稼働していること
 """
+import datetime
 import json
 import math
 import os
 import pathlib
+import socket
+import ssl
+import threading
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -19,7 +30,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = pathlib.Path(__file__).parent
 POC = HERE.parent
 GH = "http://localhost:8989"
-PORT = 8080
+HTTP_PORT = 8080
+HTTPS_PORT = 8443
 
 AVOID_TOLL = [{"if": "toll == ALL", "multiply_by": "0.05"}]
 URA_PRIORITY = [{"if": "road_class == TRUNK || road_class == PRIMARY", "multiply_by": "0.5"}]
@@ -33,7 +45,6 @@ RUSH_SPEED = [
 ]
 RUSH_TURNS = [{"if": SIGNAL_COND, "add": "30"}, {"if": RIGHT_COND, "add": "15"}]
 URA_TURNS = [{"if": SIGNAL_COND, "add": "30"}]
-
 RIGHT_SIGNS = {2, 3}
 
 
@@ -49,6 +60,67 @@ def load_signals() -> dict:
 
 
 SIGNALS = load_signals()
+
+
+def lan_ip() -> str:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def ensure_cert(ip: str) -> tuple[pathlib.Path, pathlib.Path]:
+    """自己署名証明書を用意(スマホの位置情報にhttpsが必要なため)。"""
+    cert_p, key_p = HERE / "cert.pem", HERE / "key.pem"
+    if cert_p.exists() and key_p.exists():
+        return cert_p, key_p
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    import ipaddress
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "MOVE PoC")])
+    san = x509.SubjectAlternativeName([
+        x509.DNSName("localhost"),
+        x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+        x509.IPAddress(ipaddress.ip_address(ip)),
+    ])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder()
+            .subject_name(name).issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=825))
+            .add_extension(san, critical=False)
+            .sign(key, hashes.SHA256()))
+    key_p.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption()))
+    cert_p.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    return cert_p, key_p
+
+
+def ensure_icons() -> None:
+    from PIL import Image, ImageDraw
+    for size in (192, 512):
+        p = HERE / f"icon-{size}.png"
+        if p.exists():
+            continue
+        img = Image.new("RGB", (size, size), "#1a73e8")
+        d = ImageDraw.Draw(img)
+        u = size / 16
+        d.rounded_rectangle([u * 2, u * 6, u * 10, u * 11], radius=u, fill="white")
+        d.rounded_rectangle([u * 10, u * 7.5, u * 14, u * 11], radius=u * 0.6, fill="white")
+        d.ellipse([u * 3.5, u * 10, u * 6, u * 12.5], fill="#1a73e8", outline="white", width=int(u * 0.6))
+        d.ellipse([u * 10.5, u * 10, u * 13, u * 12.5], fill="#1a73e8", outline="white", width=int(u * 0.6))
+        img.save(p)
 
 
 def seg_km(pts, i, j):
@@ -75,8 +147,14 @@ def gh_route(profile, a, b, cm):
     req = urllib.request.Request(
         f"{GH}/route", data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return json.loads(r.read())["paths"][0]
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return json.loads(r.read())["paths"][0]
+    except urllib.error.HTTPError as e:
+        msg = e.read().decode("utf-8", "replace")
+        if "PointNotFound" in msg or "Cannot find point" in msg:
+            raise RuntimeError("地点が関東エリア外か、道路から離れすぎています") from e
+        raise RuntimeError(f"ルート計算エラー: {msg[:200]}") from e
 
 
 def metrics(path, rush):
@@ -95,6 +173,12 @@ def metrics(path, rush):
     sig_w, right_w = (45, 30) if rush else (15, 25)
     time_min = path["time"] / 60000
     wait_min = (len(sig_cells) * sig_w + rights * right_w) / 60
+    # Googleマップへナビを引き継ぐための経由地(ルート形状を近似する6点)
+    n = len(pts)
+    waypoints = [
+        [round(pts[int(n * f)][1], 5), round(pts[int(n * f)][0], 5)]
+        for f in (0.15, 0.3, 0.45, 0.6, 0.75, 0.9)
+    ] if n > 20 else []
     return {
         "time_min": round(time_min, 1),
         "wait_min": round(wait_min, 1),
@@ -104,6 +188,7 @@ def metrics(path, rush):
         "rights": rights,
         "toll_km": round(toll_km, 1),
         "big_km": round(big["trunk"] + big["primary"], 1),
+        "waypoints": waypoints,
         "coords": pts,
     }
 
@@ -155,29 +240,42 @@ def geocode(q):
     return out
 
 
+MANIFEST = {
+    "name": "MOVE 時短ルート比較",
+    "short_name": "MOVE",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#ffffff",
+    "theme_color": "#1a73e8",
+    "icons": [
+        {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+        {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    ],
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def send_json(self, obj, code=200):
-        data = json.dumps(obj, ensure_ascii=False).encode()
+    def send_bytes(self, data, ctype, code=200):
         self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def send_json(self, obj, code=200):
+        self.send_bytes(json.dumps(obj, ensure_ascii=False).encode(),
+                        "application/json; charset=utf-8", code)
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
         try:
             if parsed.path == "/":
-                data = (HERE / "index.html").read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                self.send_bytes((HERE / "index.html").read_bytes(),
+                                "text/html; charset=utf-8")
             elif parsed.path == "/geocode":
                 self.send_json(geocode(qs["q"][0]))
             elif parsed.path == "/compare":
@@ -187,6 +285,17 @@ class Handler(BaseHTTPRequestHandler):
                     qs.get("rush", ["0"])[0] == "1",
                     qs.get("toll", ["1"])[0] == "1",
                 ))
+            elif parsed.path == "/qr.svg":
+                import segno
+                buf = __import__("io").BytesIO()
+                segno.make(MOBILE_URL).save(buf, kind="svg", scale=6, border=2)
+                self.send_bytes(buf.getvalue(), "image/svg+xml")
+            elif parsed.path == "/mobileurl":
+                self.send_json({"url": MOBILE_URL})
+            elif parsed.path == "/manifest.json":
+                self.send_json(MANIFEST)
+            elif parsed.path in ("/icon-192.png", "/icon-512.png"):
+                self.send_bytes((HERE / parsed.path[1:]).read_bytes(), "image/png")
             else:
                 self.send_json({"error": "not found"}, 404)
         except Exception as e:
@@ -194,7 +303,19 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("localhost", PORT), Handler)
-    print(f"MOVE PoC app: http://localhost:{PORT}")
-    os.startfile(f"http://localhost:{PORT}")
-    server.serve_forever()
+    ip = lan_ip()
+    MOBILE_URL = f"https://{ip}:{HTTPS_PORT}"
+    ensure_icons()
+    cert_p, key_p = ensure_cert(ip)
+
+    http_srv = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), Handler)
+    https_srv = ThreadingHTTPServer(("0.0.0.0", HTTPS_PORT), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert_p, key_p)
+    https_srv.socket = ctx.wrap_socket(https_srv.socket, server_side=True)
+
+    print(f"PC:     http://localhost:{HTTP_PORT}")
+    print(f"mobile: {MOBILE_URL}  (同じWi-Fi内から。初回は証明書の警告を承認)")
+    os.startfile(f"http://localhost:{HTTP_PORT}")
+    threading.Thread(target=https_srv.serve_forever, daemon=True).start()
+    http_srv.serve_forever()

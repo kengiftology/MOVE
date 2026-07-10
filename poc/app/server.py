@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = pathlib.Path(__file__).parent
 POC = HERE.parent
-GH = "http://localhost:8989"
+GH = os.environ.get("MOVE_GH_URL", "http://localhost:8989")  # クラウドではコンテナ名を指定
 HTTP_PORT = 8080
 HTTPS_PORT = 8443
 
@@ -344,6 +344,7 @@ if __name__ == "__main__":
 
     print(f"PC:     http://localhost:{HTTP_PORT}")
     print(f"mobile: {MOBILE_URL}  (同じWi-Fi内から。初回は証明書の警告を承認)")
-    os.startfile(f"http://localhost:{HTTP_PORT}")
+    if os.name == "nt":  # PCローカル運用時のみブラウザを自動で開く
+        os.startfile(f"http://localhost:{HTTP_PORT}")
     threading.Thread(target=https_srv.serve_forever, daemon=True).start()
     http_srv.serve_forever()

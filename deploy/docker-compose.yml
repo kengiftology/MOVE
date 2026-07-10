@@ -1,0 +1,45 @@
+# MOVE クラウド構成: GraphHopper + アプリ + Caddy(正式HTTPS/パスワード)
+# 使い方は deploy/README.md
+services:
+  graphhopper:
+    image: eclipse-temurin:21-jre
+    command: java -Xmx4g -jar /gh/graphhopper-web-11.0.jar server /gh/config.yml
+    working_dir: /gh
+    volumes:
+      - ../poc/graphhopper-web-11.0.jar:/gh/graphhopper-web-11.0.jar:ro
+      - ./gh-config.yml:/gh/config.yml:ro
+      - ../poc/custom_models:/gh/custom_models:ro
+      - ../poc/data:/gh/data:ro
+      - ../poc/graph-cache:/gh/graph-cache
+    restart: unless-stopped
+
+  app:
+    image: python:3.12-slim
+    command: sh -c "pip install --quiet segno cryptography pillow && python -X utf8 /poc/app/server.py"
+    environment:
+      - MOVE_GH_URL=http://graphhopper:8989
+    volumes:
+      - ../poc/app:/poc/app
+      - ../poc/data:/poc/data:ro
+    depends_on:
+      - graphhopper
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - MOVE_DOMAIN=${MOVE_DOMAIN}
+      - MOVE_USER=${MOVE_USER}
+      - MOVE_HASH=${MOVE_HASH}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  caddy_data:

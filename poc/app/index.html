@@ -130,10 +130,14 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
 const state = {from: null, to: null, picking: null};
 let routeLayers = [], sigLayer = null, markers = {};
 const $ = id => document.getElementById(id);
+// localStorageが1キーでも壊れていても機能全体を道連れにしない
+function safeGet(key, fallback){
+  try { return JSON.parse(localStorage.getItem(key) ?? fallback); }
+  catch (e) { localStorage.removeItem(key); return JSON.parse(fallback); }
+}
 const store = {
-  get k(){ return JSON.parse(localStorage.getItem('move_favs') || '[]'); },
-  favs(){ return JSON.parse(localStorage.getItem('move_favs') || '[]'); },
-  recents(){ return JSON.parse(localStorage.getItem('move_recents') || '[]'); },
+  favs(){ return safeGet('move_favs', '[]'); },
+  recents(){ return safeGet('move_recents', '[]'); },
   saveFav(f){ const a = this.favs().filter(x => x.name !== f.name); a.unshift(f);
     localStorage.setItem('move_favs', JSON.stringify(a.slice(0, 10))); renderChips(); },
   delFav(name){ localStorage.setItem('move_favs',
@@ -156,7 +160,10 @@ function setPoint(which, lat, lon, label){
   localStorage.setItem('move_last', JSON.stringify({from: state.from, to: state.to}));
 }
 
+let resuming = false;
 async function resumeNav(saved){
+  if (resuming) return;
+  resuming = true;
   setStatus('前回のナビを再開しています…現在地を取得中');
   navigator.geolocation.getCurrentPosition(async pos => {
     try {
@@ -174,22 +181,32 @@ async function resumeNav(saved){
       setStatus('');
       NAV.start(r);
     } catch (e) { setStatus('ナビ再開に失敗: ' + e.message); }
-  }, err => setStatus(window.isSecureContext
-      ? 'ナビ再開には位置情報の許可が必要です'
-      : 'ナビ再開はhttps接続(QRのURL)でのみ使えます'),
-  {enableHighAccuracy: true, timeout: 10000});
+    finally { resuming = false; }
+  }, err => {
+    resuming = false;
+    if (!window.isSecureContext) setStatus('ナビ再開はhttps接続(QRのURL)でのみ使えます');
+    else if (err.code === 1) setStatus('ナビ再開には位置情報の許可が必要です');
+    else setStatus('現在地を取得できませんでした(電波状況を確認してもう一度タップしてください)');
+  },
+  {enableHighAccuracy: true, timeout: 20000, maximumAge: 30000});
 }
 
 function renderChips(){
   const box = $('chips');
   box.innerHTML = '';
-  const saved = JSON.parse(localStorage.getItem('move_nav') || 'null');
-  if (saved && Date.now() - saved.ts < 12 * 3600 * 1000) {
+  const saved = safeGet('move_nav', 'null');
+  if (saved && saved.dest && typeof saved.ts === 'number'
+      && Date.now() - saved.ts < 12 * 3600 * 1000) {
     const c = document.createElement('span');
     c.className = 'chip';
     c.style.cssText = 'background:#0b3d2e;color:#fff;border-color:#0b3d2e;font-weight:600';
     c.textContent = '▶ ナビ再開: ' + saved.variant + '→' + (saved.dest.label || '').slice(0, 10);
-    c.onclick = () => resumeNav(saved);
+    c.onclick = () => {
+      // 描画後にナビが終了済みなら再開しない(常に最新の保存状態を見る)
+      const cur = safeGet('move_nav', 'null');
+      if (!cur || !cur.dest) { renderChips(); return; }
+      resumeNav(cur);
+    };
     box.appendChild(c);
   }
   store.favs().forEach(f => {
@@ -268,10 +285,12 @@ $('loc').onclick = () => {
   setStatus('現在地を取得中…');
   navigator.geolocation.getCurrentPosition(
     pos => { setPoint('from', pos.coords.latitude, pos.coords.longitude, '現在地'); setStatus(''); },
-    err => setStatus(window.isSecureContext
-      ? '現在地を取得できません(位置情報の許可を確認してください)'
-      : '現在地はhttps接続(QRコードのURL)でのみ使えます'),
-    {enableHighAccuracy: true, timeout: 10000});
+    err => {
+      if (!window.isSecureContext) setStatus('現在地はhttps接続(QRコードのURL)でのみ使えます');
+      else if (err.code === 1) setStatus('現在地を取得できません(位置情報の許可を確認してください)');
+      else setStatus('現在地を取得できませんでした(電波状況を確認してもう一度タップしてください)');
+    },
+    {enableHighAccuracy: true, timeout: 20000, maximumAge: 30000});
 };
 
 $('swap').onclick = () => {
@@ -382,6 +401,7 @@ $('sig').onchange = e => {
 const NAV = {
   active: false, route: null, watchId: null, wakeLock: null, muted: true,
   cum: [], pts: [], instrs: [], curInstr: 0, announced: {}, offCount: 0, rerouting: false,
+  arrived: false, rerouteFails: 0, nextRerouteAt: 0,
 
   distM(a, b){
     const x = (b[1] - a[1]) * Math.PI / 180 * Math.cos((a[0] + b[0]) * Math.PI / 360);
@@ -396,7 +416,7 @@ const NAV = {
     this.cum = [0];
     for (let i = 1; i < this.pts.length; i++)
       this.cum.push(this.cum[i - 1] + this.distM(this.pts[i - 1], this.pts[i]));
-    this.curInstr = 0; this.announced = {}; this.offCount = 0;
+    this.curInstr = 0; this.announced = {}; this.offCount = 0; this.arrived = false;
   },
 
   // 現在地をルート上に投影: 最寄り線分と沿線距離を求める
@@ -438,19 +458,34 @@ const NAV = {
     try {
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'ja-JP'; u.rate = 1.05;
-      speechSynthesis.cancel();
-      speechSynthesis.speak(u);
+      // cancel直後の同期speakはAndroid Chromeで発話が落ちることがあるため少し遅らせる
+      if (speechSynthesis.speaking) speechSynthesis.cancel();
+      setTimeout(() => { try { speechSynthesis.speak(u); } catch (e) {} }, 60);
+    } catch (e) {}
+  },
+
+  async requestWakeLock(){
+    if (!('wakeLock' in navigator)) return;
+    try {
+      this.wakeLock = await navigator.wakeLock.request('screen');
+      // タブ切替等でOSに解放されたら状態を正しく戻す(復帰時に再取得される)
+      this.wakeLock.addEventListener('release', () => { this.wakeLock = null; });
     } catch (e) {}
   },
 
   async start(route){
     if (!('geolocation' in navigator)) { setStatus('この端末では位置情報が使えません'); return; }
     if (!window.isSecureContext) { setStatus('ナビはhttps接続(📱スマホで使うのQR)でのみ使えます'); return; }
+    // 二重タップ対策: 前のwatch/wakeLockを必ず解放してから始める
+    if (this.watchId != null) { navigator.geolocation.clearWatch(this.watchId); this.watchId = null; }
+    if (this.wakeLock) { try { this.wakeLock.release(); } catch (e) {} this.wakeLock = null; }
     this.prep(route);
     this.active = true;
+    this.rerouteFails = 0; this.nextRerouteAt = 0;
     localStorage.setItem('move_nav', JSON.stringify({
       variant: route.name, dest: state.to, ts: Date.now(),
       rush: $('rush').checked, toll: $('toll').checked}));
+    renderChips();
     document.getElementById('nav').style.display = 'flex';
     document.getElementById('topbar').style.display = 'none';
     document.getElementById('cards').style.display = 'none';
@@ -461,10 +496,10 @@ const NAV = {
         fillColor: '#1a73e8', fillOpacity: 1}).addTo(map);
     }
     map.setZoom(16);
-    try { this.wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+    await this.requestWakeLock();
     this.say('ナビを開始します。' + (route.name) + 'ルート、約' + Math.round(route.eff_min) + '分です。');
     this.watchId = navigator.geolocation.watchPosition(
-      pos => this.onPos(pos.coords.latitude, pos.coords.longitude),
+      pos => this.onPos(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy || 0),
       err => { document.getElementById('navtext').textContent = 'GPSが取得できません(' + err.message + ')'; },
       {enableHighAccuracy: true, maximumAge: 1000, timeout: 15000});
   },
@@ -472,25 +507,32 @@ const NAV = {
   stop(){
     this.active = false;
     localStorage.removeItem('move_nav');
-    if (this.watchId != null) navigator.geolocation.clearWatch(this.watchId);
+    if (this.watchId != null) { navigator.geolocation.clearWatch(this.watchId); this.watchId = null; }
     if (this.wakeLock) { try { this.wakeLock.release(); } catch (e) {} this.wakeLock = null; }
     if (markers.pos) { map.removeLayer(markers.pos); markers.pos = null; }
     document.getElementById('nav').style.display = 'none';
     document.getElementById('topbar').style.display = '';
     document.getElementById('cards').style.display = '';
-    speechSynthesis && speechSynthesis.cancel();
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    renderChips();  // 「ナビ再開」チップを最新状態に
   },
 
-  onPos(lat, lon){
+  onPos(lat, lon, acc){
     if (!this.active || this.rerouting) return;
     markers.pos.setLatLng([lat, lon]);
     map.setView([lat, lon], map.getZoom(), {animate: true});
     const pr = this.project(lat, lon);
 
-    // ルート逸脱判定: 60m超が3回連続 → リルート
-    if (pr.d > 60) {
-      if (++this.offCount >= 3) { this.reroute(lat, lon); return; }
-    } else this.offCount = 0;
+    // ルート逸脱判定: 精度の悪いフィックス(高架下・トンネル出口等)はカウントに使わず、
+    // 精度マージン込みで60m超が3回連続 → リルート(失敗時はバックオフ)
+    if (acc <= 50) {
+      if (pr.d > 60 + acc) {
+        if (++this.offCount >= 3 && Date.now() >= this.nextRerouteAt) {
+          this.reroute(lat, lon);
+          return;
+        }
+      } else this.offCount = 0;
+    }
 
     const traveled = this.cum[pr.seg] + pr.along;
     // 現在の指示: 位置(頂点index)を含む区間を進める
@@ -519,7 +561,9 @@ const NAV = {
       this.announced[key] = 2;
       this.say('まもなく、' + this.clean(next.text));
     }
-    if (next.sign === 4 && distToTurn < 25) {
+    // 到着判定は一度きり。25m手前で停めた場合も残距離30m未満で発火させる
+    if (!this.arrived && ((next.sign === 4 && distToTurn < 25) || remain < 30)) {
+      this.arrived = true;
       document.getElementById('navtext').textContent = '目的地に到着しました。お疲れさまでした。';
       this.say('目的地に到着しました。お疲れさまでした。');
       setTimeout(() => this.stop(), 3000);
@@ -530,7 +574,7 @@ const NAV = {
     this.rerouting = true;
     this.offCount = 0;
     document.getElementById('navtext').textContent = 'ルートを外れました。再検索中…';
-    this.say('ルートを外れました。再検索します。');
+    if (this.rerouteFails === 0) this.say('ルートを外れました。再検索します。');
     try {
       const q = new URLSearchParams({
         variant: this.route.name,
@@ -540,11 +584,17 @@ const NAV = {
       const r = await fetch('/navroute?' + q).then(x => x.json());
       if (r.error) throw new Error(r.error);
       this.prep(r);
+      this.rerouteFails = 0; this.nextRerouteAt = 0;
       routeLayers.forEach(l => map.removeLayer(l));
       routeLayers = [L.polyline(this.pts, {color: r.color, weight: 7, opacity: .9}).addTo(map)];
       this.say('新しいルートで案内します。');
     } catch (e) {
-      document.getElementById('navtext').textContent = '再検索に失敗: ' + e.message;
+      // 圏外等で失敗が続いても発話スパムせず、指数バックオフで再試行を間引く
+      this.rerouteFails++;
+      this.nextRerouteAt = Date.now() + Math.min(5000 * 2 ** this.rerouteFails, 60000);
+      document.getElementById('navtext').textContent = this.rerouteFails >= 3
+        ? '再検索できません(通信圏外の可能性)。元のルートに戻ってください'
+        : '再検索に失敗しました。しばらくして自動で再試行します';
     } finally { this.rerouting = false; }
   },
 };
@@ -552,7 +602,21 @@ document.getElementById('navend').onclick = () => NAV.stop();
 document.getElementById('navmute').onclick = e => {
   NAV.muted = !NAV.muted;
   e.target.textContent = NAV.muted ? '🔇' : '🔊';
+  // iOSはユーザー操作起点で一度発話しないと以後の音声が無音化されるため、
+  // オンにした瞬間にタップ文脈のまま確認発話してアンロックする
+  if (!NAV.muted && 'speechSynthesis' in window) {
+    try {
+      const u = new SpeechSynthesisUtterance('音声案内をオンにしました');
+      u.lang = 'ja-JP';
+      speechSynthesis.speak(u);
+    } catch (err) {}
+  }
 };
+// 通知タップ等で画面が隠れるとWake LockはOSに解放される。復帰時に取り直す
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && NAV.active && !NAV.wakeLock)
+    NAV.requestWakeLock();
+});
 
 // 前回の状態を復元(アプリを閉じても復活する)
 try {

@@ -1,0 +1,8 @@
+{$MOVE_DOMAIN}
+
+# 全体をパスワード保護(公開インターネットに置くため)
+basic_auth {
+	{$MOVE_USER} {$MOVE_HASH}
+}
+
+reverse_proxy app:8080

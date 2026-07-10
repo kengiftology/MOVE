@@ -106,7 +106,7 @@ label.opt{font-size:13px;user-select:none;cursor:pointer;white-space:nowrap}
     </div>
     <div id="navbottom">
       <span id="navstats">-- km <small>残り</small></span>
-      <button id="navmute">🔊</button>
+      <button id="navmute" title="音声案内(既定オフ)">🔇</button>
       <button id="navend">終了</button>
     </div>
   </div>
@@ -153,11 +153,45 @@ function setPoint(which, lat, lon, label){
   if (markers[which]) map.removeLayer(markers[which]);
   markers[which] = L.marker([lat, lon]).addTo(map)
     .bindTooltip(which === 'from' ? '出発' : '目的', {permanent: true, direction: 'top'});
+  localStorage.setItem('move_last', JSON.stringify({from: state.from, to: state.to}));
+}
+
+async function resumeNav(saved){
+  setStatus('前回のナビを再開しています…現在地を取得中');
+  navigator.geolocation.getCurrentPosition(async pos => {
+    try {
+      setPoint('to', saved.dest.lat, saved.dest.lon, saved.dest.label);
+      setPoint('from', pos.coords.latitude, pos.coords.longitude, '現在地');
+      $('rush').checked = saved.rush; $('toll').checked = saved.toll;
+      const q = new URLSearchParams({
+        variant: saved.variant,
+        alat: pos.coords.latitude, alon: pos.coords.longitude,
+        blat: saved.dest.lat, blon: saved.dest.lon,
+        rush: saved.rush ? 1 : 0, toll: saved.toll ? 1 : 0,
+      });
+      const r = await fetch('/navroute?' + q).then(x => x.json());
+      if (r.error) throw new Error(r.error);
+      setStatus('');
+      NAV.start(r);
+    } catch (e) { setStatus('ナビ再開に失敗: ' + e.message); }
+  }, err => setStatus(window.isSecureContext
+      ? 'ナビ再開には位置情報の許可が必要です'
+      : 'ナビ再開はhttps接続(QRのURL)でのみ使えます'),
+  {enableHighAccuracy: true, timeout: 10000});
 }
 
 function renderChips(){
   const box = $('chips');
   box.innerHTML = '';
+  const saved = JSON.parse(localStorage.getItem('move_nav') || 'null');
+  if (saved && Date.now() - saved.ts < 12 * 3600 * 1000) {
+    const c = document.createElement('span');
+    c.className = 'chip';
+    c.style.cssText = 'background:#0b3d2e;color:#fff;border-color:#0b3d2e;font-weight:600';
+    c.textContent = '▶ ナビ再開: ' + saved.variant + '→' + (saved.dest.label || '').slice(0, 10);
+    c.onclick = () => resumeNav(saved);
+    box.appendChild(c);
+  }
   store.favs().forEach(f => {
     const c = document.createElement('span');
     c.className = 'chip';
@@ -346,7 +380,7 @@ $('sig').onchange = e => {
 // ===== ナビゲーションモード =====
 // 自ルートの完全形状に追従する車載ナビ。画面ON前提(ブラウザの制約)。
 const NAV = {
-  active: false, route: null, watchId: null, wakeLock: null, muted: false,
+  active: false, route: null, watchId: null, wakeLock: null, muted: true,
   cum: [], pts: [], instrs: [], curInstr: 0, announced: {}, offCount: 0, rerouting: false,
 
   distM(a, b){
@@ -414,6 +448,9 @@ const NAV = {
     if (!window.isSecureContext) { setStatus('ナビはhttps接続(📱スマホで使うのQR)でのみ使えます'); return; }
     this.prep(route);
     this.active = true;
+    localStorage.setItem('move_nav', JSON.stringify({
+      variant: route.name, dest: state.to, ts: Date.now(),
+      rush: $('rush').checked, toll: $('toll').checked}));
     document.getElementById('nav').style.display = 'flex';
     document.getElementById('topbar').style.display = 'none';
     document.getElementById('cards').style.display = 'none';
@@ -434,6 +471,7 @@ const NAV = {
 
   stop(){
     this.active = false;
+    localStorage.removeItem('move_nav');
     if (this.watchId != null) navigator.geolocation.clearWatch(this.watchId);
     if (this.wakeLock) { try { this.wakeLock.release(); } catch (e) {} this.wakeLock = null; }
     if (markers.pos) { map.removeLayer(markers.pos); markers.pos = null; }
@@ -482,6 +520,7 @@ const NAV = {
       this.say('まもなく、' + this.clean(next.text));
     }
     if (next.sign === 4 && distToTurn < 25) {
+      document.getElementById('navtext').textContent = '目的地に到着しました。お疲れさまでした。';
       this.say('目的地に到着しました。お疲れさまでした。');
       setTimeout(() => this.stop(), 3000);
     }
@@ -514,6 +553,18 @@ document.getElementById('navmute').onclick = e => {
   NAV.muted = !NAV.muted;
   e.target.textContent = NAV.muted ? '🔇' : '🔊';
 };
+
+// 前回の状態を復元(アプリを閉じても復活する)
+try {
+  const last = JSON.parse(localStorage.getItem('move_last') || 'null');
+  if (last) {
+    if (last.from) setPoint('from', last.from.lat, last.from.lon, last.from.label);
+    if (last.to) setPoint('to', last.to.lat, last.to.lon, last.to.label);
+  }
+} catch (e) {}
+const tollSaved = localStorage.getItem('move_toll');
+if (tollSaved !== null) $('toll').checked = tollSaved === '1';
+$('toll').onchange = e => localStorage.setItem('move_toll', e.target.checked ? '1' : '0');
 
 const h = new Date().getHours();
 if ((h >= 7 && h < 10) || (h >= 16 && h < 19)) {

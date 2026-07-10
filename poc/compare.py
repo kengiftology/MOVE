@@ -45,7 +45,13 @@ def load_signals() -> set[tuple[float, float]]:
     return cells
 
 
-def route(profile: str, a: tuple[float, float], b: tuple[float, float]) -> dict:
+def route(
+    profile: str,
+    a: tuple[float, float],
+    b: tuple[float, float],
+    custom_model: dict | None = None,
+    details: list[str] | None = None,
+) -> dict:
     body = {
         "points": [[a[1], a[0]], [b[1], b[0]]],  # lon,lat順
         "profile": profile,
@@ -53,6 +59,10 @@ def route(profile: str, a: tuple[float, float], b: tuple[float, float]) -> dict:
         "instructions": True,
         "calc_points": True,
     }
+    if custom_model:
+        body["custom_model"] = custom_model
+    if details:
+        body["details"] = details
     req = urllib.request.Request(
         f"{BASE}/route",
         data=json.dumps(body).encode(),

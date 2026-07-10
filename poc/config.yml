@@ -2,8 +2,8 @@ graphhopper:
   datareader.file: data/kanto-signals.osm.pbf
   graph.location: graph-cache
 
-  # orientation: turn_penalty(change_angle)に必要 / crossing: 信号ペナルティに必要
-  graph.encoded_values: car_access, car_average_speed, road_class, road_environment, road_access, max_speed, max_width, orientation, crossing, roundabout
+  # orientation: turn_penalty(change_angle)に必要 / crossing: 信号ペナルティに必要 / toll: 有料回避に必要
+  graph.encoded_values: car_access, car_average_speed, road_class, road_environment, road_access, max_speed, max_width, orientation, crossing, roundabout, toll
 
   import.osm.ignored_highways: footway,cycleway,path,pedestrian,steps
 

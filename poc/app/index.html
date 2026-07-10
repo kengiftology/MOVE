@@ -41,6 +41,16 @@ label.opt{font-size:13px;user-select:none;cursor:pointer;white-space:nowrap}
 .badge{font-size:11px;padding:2px 8px;border-radius:10px;background:#fce8e6;color:#c5221f;font-weight:600}
 .hint{font-size:12px;color:#666}
 #overlay{position:absolute;inset:0;background:rgba(255,255,255,.65);display:none;align-items:center;justify-content:center;z-index:1600;font-size:15px;font-weight:600;color:#1a73e8}
+#nav{position:absolute;inset:0;display:none;flex-direction:column;z-index:1700;pointer-events:none}
+#navtop{pointer-events:auto;background:#0b3d2e;color:#fff;padding:10px 14px;display:flex;align-items:center;gap:12px}
+#navarrow{font-size:34px;line-height:1;flex:none}
+#navdist{font-size:26px;font-weight:700;flex:none;min-width:86px}
+#navtext{font-size:15px;line-height:1.4;flex:1;min-width:0}
+#navbottom{pointer-events:auto;margin-top:auto;background:rgba(255,255,255,.95);border-top:1px solid #ccc;padding:8px 12px;display:flex;align-items:center;gap:10px}
+#navstats{flex:1;font-size:14px;font-weight:600}
+#navstats small{font-weight:400;color:#666}
+#navmute,#navend{font-size:14px}
+#navend{background:#c5221f;border-color:#c5221f;color:#fff;font-weight:600}
 #qrmodal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:2000}
 #qrbox{background:#fff;border-radius:12px;padding:18px;max-width:340px;text-align:center}
 #qrbox img{width:220px;height:220px}
@@ -88,6 +98,18 @@ label.opt{font-size:13px;user-select:none;cursor:pointer;white-space:nowrap}
   <div id="map"></div>
   <div id="cards"><p class="hint">出発地と目的地を入れて「ルート比較」。<br>3案(標準/時短/裏道)を実効時間で比較し、選んだ案は「ナビ開始」でGoogleマップに引き継げます。</p></div>
   <div id="overlay">ルート計算中…</div>
+  <div id="nav">
+    <div id="navtop">
+      <span id="navarrow">⬆</span>
+      <span id="navdist">--</span>
+      <span id="navtext">GPSを待っています…</span>
+    </div>
+    <div id="navbottom">
+      <span id="navstats">-- km <small>残り</small></span>
+      <button id="navmute">🔊</button>
+      <button id="navend">終了</button>
+    </div>
+  </div>
 </div>
 </div>
 <div id="qrmodal"><div id="qrbox">
@@ -287,11 +309,20 @@ function render(res){
       `<div class="eff">${r.eff_min}<span style="font-size:13px;font-weight:400"> 分(実効)</span></div>` +
       `<div class="sub">走行 ${r.time_min}分+待ち ${r.wait_min}分 / ${r.distance_km}km<br>` +
       `🚦${r.signals}回 ↱右折${r.rights}回 / 有料 ${r.toll_km}km</div>`;
+    const btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:6px';
     const navi = document.createElement('button');
     navi.className = 'navi';
-    navi.textContent = 'ナビ開始(Googleマップへ)';
-    navi.onclick = () => window.open(naviUrl(r), '_blank');
-    card.appendChild(navi);
+    navi.style.flex = '2';
+    navi.textContent = '▶ ナビ開始';
+    navi.onclick = () => NAV.start(r);
+    const gm = document.createElement('button');
+    gm.style.flex = '1';
+    gm.textContent = 'Gマップ';
+    gm.title = 'Googleマップに引き継ぐ(経由地6点の近似)';
+    gm.onclick = () => window.open(naviUrl(r), '_blank');
+    btns.appendChild(navi); btns.appendChild(gm);
+    card.appendChild(btns);
     const emph = () => { routeLayers.forEach(l => l.setStyle({opacity: .35}));
       line.setStyle({opacity: 1, weight: 9}); line.bringToFront(); };
     const calm = () => routeLayers.forEach((l, i) =>
@@ -310,6 +341,178 @@ function render(res){
 $('sig').onchange = e => {
   if (!sigLayer) return;
   e.target.checked ? sigLayer.addTo(map) : map.removeLayer(sigLayer);
+};
+
+// ===== ナビゲーションモード =====
+// 自ルートの完全形状に追従する車載ナビ。画面ON前提(ブラウザの制約)。
+const NAV = {
+  active: false, route: null, watchId: null, wakeLock: null, muted: false,
+  cum: [], pts: [], instrs: [], curInstr: 0, announced: {}, offCount: 0, rerouting: false,
+
+  distM(a, b){
+    const x = (b[1] - a[1]) * Math.PI / 180 * Math.cos((a[0] + b[0]) * Math.PI / 360);
+    const y = (b[0] - a[0]) * Math.PI / 180;
+    return 6371000 * Math.hypot(x, y);
+  },
+
+  prep(route){
+    this.route = route;
+    this.pts = route.coords.map(c => [c[1], c[0]]);          // [lat,lon]
+    this.instrs = route.instructions;
+    this.cum = [0];
+    for (let i = 1; i < this.pts.length; i++)
+      this.cum.push(this.cum[i - 1] + this.distM(this.pts[i - 1], this.pts[i]));
+    this.curInstr = 0; this.announced = {}; this.offCount = 0;
+  },
+
+  // 現在地をルート上に投影: 最寄り線分と沿線距離を求める
+  project(lat, lon){
+    let best = {d: 1e12, seg: 0, along: 0};
+    const p = [lat, lon];
+    for (let i = 0; i < this.pts.length - 1; i++) {
+      const a = this.pts[i], b = this.pts[i + 1];
+      const cs = Math.cos(lat * Math.PI / 180);
+      const bx = (b[1] - a[1]) * cs, by = b[0] - a[0];
+      const px = (lon - a[1]) * cs, py = lat - a[0];
+      const len2 = bx * bx + by * by;
+      let t = len2 ? (px * bx + py * by) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const dx = px - t * bx, dy = py - t * by;
+      const dm = Math.hypot(dx, dy) * 111320;
+      if (dm < best.d) best = {d: dm, seg: i, along: t * Math.sqrt(len2) * 111320};
+    }
+    return best;
+  },
+
+  clean(t){
+    return t.replace(/に曲がるに曲がって/g, 'に曲がって')
+            .replace(/^進む$/, '直進です');
+  },
+
+  arrowFor(sign){
+    if (sign === 4 || sign === 5) return '🏁';
+    if (sign === 6) return '⭕';
+    if (sign <= -2) return '⬅';
+    if (sign === -1) return '↖';
+    if (sign === 0) return '⬆';
+    if (sign === 1) return '↗';
+    return '➡';
+  },
+
+  say(text){
+    if (this.muted || !('speechSynthesis' in window)) return;
+    try {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'ja-JP'; u.rate = 1.05;
+      speechSynthesis.cancel();
+      speechSynthesis.speak(u);
+    } catch (e) {}
+  },
+
+  async start(route){
+    if (!('geolocation' in navigator)) { setStatus('この端末では位置情報が使えません'); return; }
+    if (!window.isSecureContext) { setStatus('ナビはhttps接続(📱スマホで使うのQR)でのみ使えます'); return; }
+    this.prep(route);
+    this.active = true;
+    document.getElementById('nav').style.display = 'flex';
+    document.getElementById('topbar').style.display = 'none';
+    document.getElementById('cards').style.display = 'none';
+    routeLayers.forEach(l => map.removeLayer(l));
+    routeLayers = [L.polyline(this.pts, {color: route.color, weight: 7, opacity: .9}).addTo(map)];
+    if (!markers.pos) {
+      markers.pos = L.circleMarker(this.pts[0], {radius: 9, color: '#fff', weight: 3,
+        fillColor: '#1a73e8', fillOpacity: 1}).addTo(map);
+    }
+    map.setZoom(16);
+    try { this.wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+    this.say('ナビを開始します。' + (route.name) + 'ルート、約' + Math.round(route.eff_min) + '分です。');
+    this.watchId = navigator.geolocation.watchPosition(
+      pos => this.onPos(pos.coords.latitude, pos.coords.longitude),
+      err => { document.getElementById('navtext').textContent = 'GPSが取得できません(' + err.message + ')'; },
+      {enableHighAccuracy: true, maximumAge: 1000, timeout: 15000});
+  },
+
+  stop(){
+    this.active = false;
+    if (this.watchId != null) navigator.geolocation.clearWatch(this.watchId);
+    if (this.wakeLock) { try { this.wakeLock.release(); } catch (e) {} this.wakeLock = null; }
+    if (markers.pos) { map.removeLayer(markers.pos); markers.pos = null; }
+    document.getElementById('nav').style.display = 'none';
+    document.getElementById('topbar').style.display = '';
+    document.getElementById('cards').style.display = '';
+    speechSynthesis && speechSynthesis.cancel();
+  },
+
+  onPos(lat, lon){
+    if (!this.active || this.rerouting) return;
+    markers.pos.setLatLng([lat, lon]);
+    map.setView([lat, lon], map.getZoom(), {animate: true});
+    const pr = this.project(lat, lon);
+
+    // ルート逸脱判定: 60m超が3回連続 → リルート
+    if (pr.d > 60) {
+      if (++this.offCount >= 3) { this.reroute(lat, lon); return; }
+    } else this.offCount = 0;
+
+    const traveled = this.cum[pr.seg] + pr.along;
+    // 現在の指示: 位置(頂点index)を含む区間を進める
+    while (this.curInstr < this.instrs.length - 1 &&
+           pr.seg >= this.instrs[this.curInstr + 1].interval[0]) {
+      this.curInstr++;
+    }
+    const next = this.instrs[Math.min(this.curInstr + 1, this.instrs.length - 1)];
+    const distToTurn = Math.max(0, this.cum[Math.min(next.interval[0], this.cum.length - 1)] - traveled);
+    const total = this.cum[this.cum.length - 1];
+    const remain = Math.max(0, total - traveled);
+
+    document.getElementById('navarrow').textContent = this.arrowFor(next.sign);
+    document.getElementById('navdist').textContent =
+      distToTurn >= 1000 ? (distToTurn / 1000).toFixed(1) + 'km' : Math.round(distToTurn / 10) * 10 + 'm';
+    document.getElementById('navtext').textContent = this.clean(next.text);
+    document.getElementById('navstats').innerHTML =
+      (remain / 1000).toFixed(1) + ' km <small>残り(信号' + this.route.signals + '回)</small>';
+
+    // 音声: 300m前と直前(40m)の2段階
+    const key = this.curInstr + 1;
+    if (distToTurn < 320 && distToTurn > 150 && this.announced[key] !== 1) {
+      this.announced[key] = 1;
+      this.say('およそ300メートル先、' + this.clean(next.text));
+    } else if (distToTurn < 45 && this.announced[key] !== 2) {
+      this.announced[key] = 2;
+      this.say('まもなく、' + this.clean(next.text));
+    }
+    if (next.sign === 4 && distToTurn < 25) {
+      this.say('目的地に到着しました。お疲れさまでした。');
+      setTimeout(() => this.stop(), 3000);
+    }
+  },
+
+  async reroute(lat, lon){
+    this.rerouting = true;
+    this.offCount = 0;
+    document.getElementById('navtext').textContent = 'ルートを外れました。再検索中…';
+    this.say('ルートを外れました。再検索します。');
+    try {
+      const q = new URLSearchParams({
+        variant: this.route.name,
+        alat: lat, alon: lon, blat: state.to.lat, blon: state.to.lon,
+        rush: $('rush').checked ? 1 : 0, toll: $('toll').checked ? 1 : 0,
+      });
+      const r = await fetch('/navroute?' + q).then(x => x.json());
+      if (r.error) throw new Error(r.error);
+      this.prep(r);
+      routeLayers.forEach(l => map.removeLayer(l));
+      routeLayers = [L.polyline(this.pts, {color: r.color, weight: 7, opacity: .9}).addTo(map)];
+      this.say('新しいルートで案内します。');
+    } catch (e) {
+      document.getElementById('navtext').textContent = '再検索に失敗: ' + e.message;
+    } finally { this.rerouting = false; }
+  },
+};
+document.getElementById('navend').onclick = () => NAV.stop();
+document.getElementById('navmute').onclick = e => {
+  NAV.muted = !NAV.muted;
+  e.target.textContent = NAV.muted ? '🔇' : '🔊';
 };
 
 const h = new Date().getHours();

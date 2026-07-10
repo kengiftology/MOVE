@@ -140,6 +140,7 @@ def gh_route(profile, a, b, cm):
         "profile": profile,
         "points_encoded": False,
         "instructions": True,
+        "locale": "ja",
         "calc_points": True,
         "custom_model": cm,
         "details": ["road_class", "toll"],
@@ -189,11 +190,16 @@ def metrics(path, rush):
         "toll_km": round(toll_km, 1),
         "big_km": round(big["trunk"] + big["primary"], 1),
         "waypoints": waypoints,
+        "instructions": [
+            {"text": i["text"], "dist": round(i["distance"]),
+             "sign": i["sign"], "interval": i["interval"]}
+            for i in path["instructions"]
+        ],
         "coords": pts,
     }
 
 
-def compare(alat, alon, blat, blon, rush, avoid_toll):
+def variants_for(rush, avoid_toll):
     base_pri = list(AVOID_TOLL) if avoid_toll else []
     speed = RUSH_SPEED if rush else None
 
@@ -205,14 +211,28 @@ def compare(alat, alon, blat, blon, rush, avoid_toll):
             m["turn_penalty"] = turns
         return {k: v for k, v in m.items() if v}
 
-    variants = [
+    return [
         ("標準", "#888888", "car", cm()),
         ("時短", "#e8442a", "kei", cm(turns=RUSH_TURNS if rush else None)),
         ("裏道", "#1a73e8", "kei",
          cm(extra_pri=URA_PRIORITY, turns=RUSH_TURNS if rush else URA_TURNS)),
     ]
+
+
+def route_one(name, alat, alon, blat, blon, rush, avoid_toll):
+    """ナビ中のリルート用: 指定した案1本だけ再計算する。"""
+    for vname, color, profile, model in variants_for(rush, avoid_toll):
+        if vname == name:
+            p = gh_route(profile, (alat, alon), (blat, blon), model)
+            m = metrics(p, rush)
+            m["name"], m["color"] = vname, color
+            return m
+    raise RuntimeError(f"unknown variant: {name}")
+
+
+def compare(alat, alon, blat, blon, rush, avoid_toll):
     routes = []
-    for name, color, profile, model in variants:
+    for name, color, profile, model in variants_for(rush, avoid_toll):
         p = gh_route(profile, (alat, alon), (blat, blon), model)
         m = metrics(p, rush)
         m["name"], m["color"] = name, color
@@ -280,6 +300,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(geocode(qs["q"][0]))
             elif parsed.path == "/compare":
                 self.send_json(compare(
+                    float(qs["alat"][0]), float(qs["alon"][0]),
+                    float(qs["blat"][0]), float(qs["blon"][0]),
+                    qs.get("rush", ["0"])[0] == "1",
+                    qs.get("toll", ["1"])[0] == "1",
+                ))
+            elif parsed.path == "/navroute":
+                self.send_json(route_one(
+                    qs["variant"][0],
                     float(qs["alat"][0]), float(qs["alon"][0]),
                     float(qs["blat"][0]), float(qs["blon"][0]),
                     qs.get("rush", ["0"])[0] == "1",

@@ -1,0 +1,23 @@
+// 軽トラ時短プロファイル
+// 速度・通行可否は標準car.jsonと同一にし、ターンペナルティだけを加える。
+// これにより標準ルートとの差分が「右折・信号最小化」の効果として純粋に測れる。
+//
+// change_angle: 符号付き転回角。正=右方向、負=左方向(日本は左側通行なので右折=対向待ち)
+// crossing == TRAFFIC_SIGNALS: 前処理(preprocess_signals.py)で信号ノードに
+//   crossing:signals=yes を合成したエッジ。prev_と現エッジ両方が信号エッジ
+//   ≒ 信号交差点の通過とみなす。
+// add の単位は秒(重みへの加算。表示所要時間には影響しない=誠実な時間比較が可能)
+{
+  "distance_influence": 90,
+  "priority": [
+    { "if": "!car_access", "multiply_by": "0" }
+  ],
+  "speed": [
+    { "if": "true", "limit_to": "car_average_speed" }
+  ],
+  "turn_penalty": [
+    { "if": "change_angle >= 40 && change_angle <= 140 && prev_crossing == TRAFFIC_SIGNALS && crossing == TRAFFIC_SIGNALS", "add": "50" },
+    { "else_if": "change_angle >= 40 && change_angle <= 140", "add": "25" },
+    { "else_if": "prev_crossing == TRAFFIC_SIGNALS && crossing == TRAFFIC_SIGNALS", "add": "15" }
+  ]
+}

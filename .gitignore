@@ -1,0 +1,5 @@
+# 大容量データ・生成物はコミットしない
+poc/data/
+poc/graph-cache/
+poc/*.jar
+poc/results/results.json

@@ -5,14 +5,14 @@
 結果は results/results.json と results/summary.md に保存し、
 2ルートを地図で見比べる results/map.html を生成する。
 
-usage: python compare.py [server_url]
+usage: python compare.py
 """
 import json
 import pathlib
 import sys
 import urllib.request
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8989"
+BASE = "http://localhost:8989"
 HERE = pathlib.Path(__file__).parent
 OUT = HERE / "results"
 

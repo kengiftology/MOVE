@@ -1,5 +1,6 @@
 # push → GitHubのマシンがビルド → Cloud Run(東京)へ配置
-# 必要なSecrets: GCP_PROJECT / GCP_SA_KEY / MOVE_USER / MOVE_PASS(deploy/README-gcp.md参照)
+# 必要なSecrets: GCP_PROJECT / GCP_SA_KEY(deploy/README-gcp.md参照)
+# 認証はユーザー判断で無し(URLの推測困難性+max-instances制限で割り切り)
 name: Deploy to Cloud Run
 
 on:
@@ -48,7 +49,6 @@ jobs:
             --memory 2Gi --cpu 1 \
             --min-instances 1 --max-instances 2 \
             --timeout 120 \
-            --allow-unauthenticated \
-            --set-env-vars "MOVE_BASIC_USER=${{ secrets.MOVE_USER }},MOVE_BASIC_PASS=${{ secrets.MOVE_PASS }}"
+            --allow-unauthenticated
           gcloud run services describe "$SERVICE" --project ${{ secrets.GCP_PROJECT }} \
             --region "$REGION" --format 'value(status.url)'

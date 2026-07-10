@@ -1,0 +1,74 @@
+[
+ {
+  "time_min": 51.181266666666666,
+  "distance_km": 42.488082999999996,
+  "rights": 15,
+  "lefts": 15,
+  "signals": 31,
+  "label": "標準(car)",
+  "big_km": 30.416427321554355
+ },
+ {
+  "time_min": 53.29058333333333,
+  "distance_km": 43.528519,
+  "rights": 6,
+  "lefts": 11,
+  "signals": 23,
+  "label": "時短(kei)",
+  "big_km": 34.90602500615271
+ },
+ {
+  "time_min": 54.132,
+  "distance_km": 42.832388,
+  "rights": 9,
+  "lefts": 16,
+  "signals": 21,
+  "label": "大通り0.7",
+  "big_km": 32.644819686704174
+ },
+ {
+  "time_min": 58.161833333333334,
+  "distance_km": 43.556682,
+  "rights": 20,
+  "lefts": 27,
+  "signals": 18,
+  "label": "大通り0.7+信号30",
+  "big_km": 29.264661422909146
+ },
+ {
+  "time_min": 64.10785,
+  "distance_km": 43.769891,
+  "rights": 24,
+  "lefts": 29,
+  "signals": 10,
+  "label": "大通り0.5+信号30",
+  "big_km": 23.90916655426048
+ },
+ {
+  "time_min": 78.11863333333334,
+  "distance_km": 45.72032,
+  "rights": 42,
+  "lefts": 66,
+  "signals": 14,
+  "label": "大通り0.5+信号60",
+  "big_km": 11.209908797310392
+ },
+ {
+  "time_min": 80.27078333333333,
+  "distance_km": 45.565398,
+  "rights": 46,
+  "lefts": 67,
+  "signals": 15,
+  "label": "大通り0.4+信号60",
+  "big_km": 8.241488952495423
+ },
+ {
+  "time_min": 63.473733333333335,
+  "distance_km": 44.703762000000005,
+  "rights": 25,
+  "lefts": 33,
+  "signals": 10,
+  "label": "信号60のみ",
+  "big_km": 28.916878175455246
+ }
+]
